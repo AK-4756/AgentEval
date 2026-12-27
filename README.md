@@ -28,10 +28,11 @@ flowchart LR
   - `ast`: Markdown code-fence extraction, syntax validation, `def`/`async def`/`class` symbol checks, `import`/`from ... import ...` verification, and proportional scoring.
   - `json_schema`: JSON parsing, schema validation with `jsonschema`, graceful handling of invalid schemas, and non-dict root support.
   - `sandbox`: Runs generated Python + optional `test_harness_code` inside an isolated ephemeral container and verifies exit code and stdout.
-  - `llm_judge`: Deterministic non-empty heuristic fallback when running offline.
+  - `llm_judge`: Structured-JSON LLM-as-a-Judge grader with custom `judge_rubric` and `judge_pass_threshold` on `TestCase`, live Gemini JSON-mode support, offline `mock_judge_outputs` support, malformed-JSON/non-dict/boolean-score guards, and non-empty heuristic fallback.
 - **Async Evaluation Runner** — Concurrent execution bounded by `asyncio.Semaphore`, linear-interpolated `p50`/`p95` latency metrics, token estimation, per-model USD cost accounting, and offline `mock_outputs` mode.
-- **Side-by-Side Regression Diff & Trace Inspector** — React dashboard comparing baseline vs. candidate runs (`regressed`, `improved`, `unchanged_pass`, `unchanged_fail`) with a slide-over `TraceDrawer` displaying generated outputs, sandbox stdout/stderr/exit codes, and grader JSON details.
+- **Dashboard, Trigger Run & Run History** — React dark-mode UI with `SuiteManager` (including `judge_rubric` / threshold inputs), **Trigger Run** modal (`TriggerRunModal.tsx` for live `GEMINI_API_KEY` or offline mock mode), **Run History** (`RunHistory.tsx` with pure-SVG pass-rate trend chart and history table), side-by-side `RunDiffTable`, and slide-over `TraceDrawer`.
 - **GitHub PR Webhook Gate** — HMAC-SHA256 signature verification (`X-Hub-Signature-256`), Markdown regression summary generator, and optional posting to the PR `comments_url`.
+- **Lightweight CLI & GitHub Actions CI** — Standard-library `argparse` CLI (`python -m app.cli list-suites` / `run --compare-latest --fail-on-regression --min-pass-rate --markdown-out`) and CI workflow in `.github/workflows/agenteval.yml`.
 
 ### Sandbox & Resource Specifications
 
@@ -51,17 +52,21 @@ flowchart LR
 
 ```text
 AgentEval/
+├── .github/
+│   └── workflows/
+│       └── agenteval.yml       # GitHub Actions CI & CLI gate example
 ├── .gitignore
 ├── README.md
 ├── backend/
 │   ├── requirements.txt
 │   ├── app/
 │   │   ├── __init__.py
+│   │   ├── cli.py              # Lightweight argparse CLI runner & regression gate
 │   │   ├── database.py         # SQLAlchemy 2.0 engine & get_db dependency
 │   │   ├── models.py           # TestSuite, TestCase, PromptVersion, EvalRun, CaseResult
 │   │   ├── schemas.py          # Pydantic v2 request/response & diff contracts
 │   │   ├── main.py             # FastAPI app, CORS, CRUD, runs, compare & webhook routes
-│   │   ├── graders.py          # AST & JSON Schema graders + Markdown fence extractor
+│   │   ├── graders.py          # AST, JSON Schema & LLM-as-a-Judge graders
 │   │   ├── sandbox.py          # Ephemeral Docker sandbox runner & evaluator
 │   │   ├── runner.py           # Async eval orchestrator, metrics, cost & diff comparator
 │   │   ├── github_webhook.py   # HMAC verification, PR comment formatter & webhook handler
@@ -71,9 +76,11 @@ AgentEval/
 │       ├── conftest.py         # In-memory SQLite StaticPool + TestClient fixtures
 │       ├── test_suites.py      # CRUD, conflicts & cascade delete tests
 │       ├── test_graders.py     # AST, JSON Schema & dispatcher unit tests
+│       ├── test_llm_judge.py   # LLM-as-a-Judge rubric, parser & API integration tests
 │       ├── test_sandbox.py     # Live Docker sandbox, timeout & isolation tests
 │       ├── test_runs.py        # Multi-grader run & regression diff integration tests
-│       └── test_webhook.py     # PR gate, HMAC signature & Markdown formatter tests
+│       ├── test_webhook.py     # PR gate, HMAC signature & Markdown formatter tests
+│       └── test_cli.py         # CLI runner, regression gate & error handling tests
 └── frontend/
     ├── index.html
     ├── package.json
@@ -90,6 +97,8 @@ AgentEval/
         │   └── client.ts       # Typed fetch wrapper handling 204 & FastAPI errors
         └── components/
             ├── SuiteManager.tsx
+            ├── TriggerRunModal.tsx
+            ├── RunHistory.tsx
             ├── RunDiffTable.tsx
             └── TraceDrawer.tsx
 ```
@@ -135,7 +144,7 @@ npm install          # add --cache D:\DevCache\npm-cache on low-disk Windows set
 npm run dev          # opens at http://localhost:5173
 ```
 
-### 3. Running Tests & Builds
+### 3. Running Tests, CLI & Builds
 
 ```powershell
 # Full backend test suite (requires Docker Desktop running)
@@ -143,11 +152,23 @@ cd backend
 pytest -v
 
 # Docker-free backend subset
-pytest tests/test_suites.py tests/test_graders.py tests/test_webhook.py -v
+pytest tests/test_suites.py tests/test_graders.py tests/test_webhook.py tests/test_llm_judge.py tests/test_cli.py -v
 
 # Frontend type-check and production build
 cd frontend
 npx tsc --noEmit && npm run build
+```
+
+### 4. CLI Usage
+
+```powershell
+cd backend
+python -m app.cli list-suites
+
+python -m app.cli run `
+  --suite-id 1 --prompt-version-id 2 `
+  --compare-latest --fail-on-regression `
+  --markdown-out pr-summary.md
 ```
 
 ---
